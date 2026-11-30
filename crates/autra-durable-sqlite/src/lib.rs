@@ -25,7 +25,7 @@ pub use health::{JournalHealth, ServiceLeaseInfo};
 
 pub use session::SqliteSessionStore;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 /// Version written to `PRAGMA user_version`. Future schema changes must bump
 /// it and add an explicit migration step.
@@ -463,8 +463,10 @@ impl SqliteEffectJournal {
     ) -> Result<Vec<OutboxEntry>, JournalError> {
         let modifier = format!("+{} seconds", lease.as_secs());
         let mut connection = self.writer()?;
+        // Acquire the write reservation before reading, so another journal cannot
+        // invalidate the snapshot before the claim is updated.
         let transaction = connection
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| JournalError::new(format!("cannot begin claim: {error}")))?;
         let mut statement = transaction
             .prepare(
@@ -580,7 +582,7 @@ impl EffectJournal for SqliteEffectJournal {
             .map_err(|error| JournalError::new(format!("cannot serialize effect: {error}")))?;
         let mut connection = self.writer()?;
         let transaction = connection
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| JournalError::new(format!("cannot begin claim write: {error}")))?;
         let owned: Option<i64> = transaction
             .query_row(
@@ -1247,9 +1249,11 @@ impl SqliteEffectJournal {
                 || patch.len() > ENGINE_PATCH_MAX_BYTES
         });
         let mut connection = self.writer()?;
-        let transaction = connection.transaction().map_err(|error| {
-            JournalError::new(format!("cannot begin journal transaction: {error}"))
-        })?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                JournalError::new(format!("cannot begin journal transaction: {error}"))
+            })?;
         let current: Option<i64> = transaction
             .query_row(
                 "SELECT state_version FROM runs WHERE run_id = ?1",
@@ -1367,9 +1371,11 @@ impl SqliteEffectJournal {
         }
         let payload = state_header_json(state)?;
         let mut connection = self.writer()?;
-        let transaction = connection.transaction().map_err(|error| {
-            JournalError::new(format!("cannot begin terminal transaction: {error}"))
-        })?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                JournalError::new(format!("cannot begin terminal transaction: {error}"))
+            })?;
         let current: Option<i64> = transaction
             .query_row(
                 "SELECT state_version FROM runs WHERE run_id = ?1",
