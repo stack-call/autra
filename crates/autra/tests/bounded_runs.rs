@@ -365,3 +365,86 @@ async fn cancelling_interrupts_an_in_flight_model_call() {
         "cancellation must not wait for the model timeout"
     );
 }
+
+#[derive(Clone)]
+struct AdmissionModel {
+    started: std::sync::Arc<tokio::sync::Notify>,
+    release: std::sync::Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl ModelProvider for AdmissionModel {
+    async fn complete(&self, _: &ModelCallSpec) -> Result<ModelOutput, ModelError> {
+        self.started.notify_one();
+        self.release.notified().await;
+        Ok(final_answer("done"))
+    }
+}
+
+#[tokio::test]
+async fn run_admission_rejects_new_resumed_and_child_runs_and_releases_on_drop() {
+    use autra::{MemoryJournal, RunError};
+    use autra_core::RunId;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let agent = Arc::new(
+        Agent::builder("admission")
+            .model(AdmissionModel {
+                started: started.clone(),
+                release: release.clone(),
+            })
+            .journal(MemoryJournal::new())
+            .run_admission_limit(1)
+            .build()
+            .unwrap(),
+    );
+    let running = {
+        let agent = agent.clone();
+        tokio::spawn(async move { agent.run("first").await })
+    };
+    started.notified().await;
+    assert!(matches!(
+        agent.run("second").await,
+        Err(RunError::Overloaded { capacity: 1 })
+    ));
+    assert!(matches!(
+        agent.resume(&RunId::new("missing")).await,
+        Err(RunError::Overloaded { capacity: 1 })
+    ));
+    assert!(matches!(
+        agent
+            .run_as_child(RunId::new("parent"), CancelFlag::new(), "child")
+            .await,
+        Err(RunError::Overloaded { capacity: 1 })
+    ));
+    running.abort();
+    assert!(running.await.is_err());
+    let next = {
+        let agent = agent.clone();
+        tokio::spawn(async move { agent.run("after abort").await })
+    };
+    started.notified().await;
+    release.notify_one();
+    assert!(next.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn zero_run_admission_limit_rejects_without_starting_a_run() {
+    use autra::RunError;
+    let agent = Agent::builder("closed")
+        .model(FakeModel::new(Vec::new()))
+        .run_admission_limit(0)
+        .build()
+        .unwrap();
+    let mut events = Vec::new();
+    let result = agent
+        .run_with_options("go", RunOptions::default(), |event| {
+            events.push(event.clone())
+        })
+        .await;
+    assert!(matches!(result, Err(RunError::Overloaded { capacity: 0 })));
+    assert!(events.is_empty());
+}

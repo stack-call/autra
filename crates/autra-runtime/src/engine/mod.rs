@@ -3,6 +3,7 @@
 //! It depends on core and execution contracts only; harness assembly belongs
 //! to the product facade.
 
+mod admission;
 mod context;
 mod coordinator;
 mod executor;
@@ -47,6 +48,7 @@ pub struct LocalEngine {
     scheduler: Arc<GlobalScheduler>,
     pooled_execution: bool,
     run_contexts: context::RunContextRegistry,
+    admission: Option<Arc<admission::RunAdmission>>,
     agent_profile: Option<String>,
     approver: Option<Arc<dyn Approver>>,
     policy: PolicyChain,
@@ -69,6 +71,7 @@ impl LocalEngine {
             scheduler: Arc::new(GlobalScheduler::default()),
             pooled_execution: false,
             run_contexts: context::RunContextRegistry::default(),
+            admission: None,
             agent_profile: None,
             approver: None,
             policy: PolicyChain::new(),
@@ -144,6 +147,22 @@ impl LocalEngine {
     pub fn with_pooled_execution(mut self, pooled: bool) -> Self {
         self.pooled_execution = pooled;
         self
+    }
+
+    /// Limit concurrent Runs started or resumed by this engine and its clones.
+    /// Saturated admission fails immediately, including for child Runs, so a
+    /// parent cannot deadlock waiting for a child to obtain a permit. The
+    /// default is unlimited. Configure before cloning or starting Runs.
+    pub fn with_run_admission_limit(mut self, limit: usize) -> Self {
+        self.admission = Some(Arc::new(admission::RunAdmission::new(limit)));
+        self
+    }
+
+    fn admit_run(&self) -> Result<Option<admission::RunPermit>, RunError> {
+        self.admission
+            .as_ref()
+            .map(|gate| gate.try_acquire())
+            .transpose()
     }
 
     pub fn pooled_execution(&self) -> bool {

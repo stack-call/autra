@@ -453,3 +453,53 @@ fn gc_waits_for_an_independent_executor_to_retire_the_outbox() {
         .unwrap();
     assert_eq!(j.gc(std::time::Duration::ZERO, false).unwrap().runs, 1);
 }
+
+#[test]
+fn competing_journals_claim_each_effect_once() {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("competing-claims.db");
+    let journal = SqliteEffectJournal::open(&path).unwrap();
+    let run = RunId::new("competing-claims");
+    let expected: HashSet<_> = (0..100)
+        .map(|_| {
+            let effect = authorized_effect();
+            journal.enqueue_effect(&run, &effect).unwrap();
+            effect.id
+        })
+        .collect();
+    let workers: Vec<_> = (0..4)
+        .map(|_| SqliteEffectJournal::open(&path).unwrap())
+        .collect();
+    let barrier = Arc::new(Barrier::new(workers.len()));
+    let threads: Vec<_> = workers
+        .into_iter()
+        .enumerate()
+        .map(|(index, journal)| {
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                let mut claimed = Vec::new();
+                loop {
+                    let batch = journal
+                        .claim_due_effects(1, &format!("worker-{index}"))
+                        .unwrap();
+                    if batch.is_empty() {
+                        return claimed;
+                    }
+                    claimed.extend(batch.into_iter().map(|entry| entry.effect_id));
+                }
+            })
+        })
+        .collect();
+    let claimed: Vec<_> = threads
+        .into_iter()
+        .flat_map(|t| t.join().unwrap())
+        .collect();
+    let unique: HashSet<_> = claimed.iter().cloned().collect();
+    assert_eq!(claimed.len(), expected.len());
+    assert_eq!(unique, expected);
+}

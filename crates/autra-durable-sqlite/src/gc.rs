@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use autra_core::{AgentPhase, AgentState};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{JournalError, SqliteEffectJournal};
 
@@ -30,7 +30,11 @@ impl SqliteEffectJournal {
         let modifier = format!("-{} seconds", older_than.as_secs());
         let mut connection = self.writer()?;
         let transaction = connection
-            .transaction()
+            .transaction_with_behavior(if dry_run {
+                TransactionBehavior::Deferred
+            } else {
+                TransactionBehavior::Immediate
+            })
             .map_err(|error| JournalError::new(format!("cannot begin gc: {error}")))?;
 
         let mut candidates = Vec::new();
