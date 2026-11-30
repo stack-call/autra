@@ -47,6 +47,7 @@ impl LocalEngine {
             .journal
             .as_ref()
             .ok_or_else(|| RunError::Protocol("resume requires a journal".to_owned()))?;
+        let _admission = self.admit_run()?;
         let _lease = RunLeaseGuard::acquire(self.journal.clone(), run_id, options.cancel.clone())?;
         if journal
             .cancel_request(run_id)
@@ -317,6 +318,7 @@ impl LocalEngine {
         while let Some((run_id, result)) = resumes.next().await {
             match result {
                 Ok(_) => report.resumed += 1,
+                Err(RunError::Overloaded { .. }) => report.skipped += 1,
                 Err(error) => {
                     report.failed += 1;
                     tracing::warn!(%run_id, %error, "background recovery failed");

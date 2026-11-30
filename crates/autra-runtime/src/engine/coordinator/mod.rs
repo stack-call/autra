@@ -42,6 +42,7 @@ impl LocalEngine {
     where
         F: FnMut(&RunEvent),
     {
+        let _admission = self.admit_run()?;
         tracing::info!(run_id = %run_id, "agent run started");
         let _lease = RunLeaseGuard::acquire(self.journal.clone(), &run_id, options.cancel.clone())?;
         if let Some(observer) = &self.observer {

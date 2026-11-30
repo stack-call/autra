@@ -251,6 +251,7 @@ pub struct AgentBuilder {
     scheduler_limits: SchedulerLimits,
     scheduler: Option<Arc<GlobalScheduler>>,
     pooled_execution: bool,
+    run_admission_limit: Option<usize>,
     approver: Option<Arc<dyn Approver>>,
     skills: SkillRegistry,
     context_budget_chars: Option<usize>,
@@ -282,6 +283,7 @@ impl AgentBuilder {
             scheduler_limits: SchedulerLimits::default(),
             scheduler: None,
             pooled_execution: false,
+            run_admission_limit: None,
             approver: None,
             skills: SkillRegistry::new(),
             context_budget_chars: None,
@@ -324,6 +326,14 @@ impl AgentBuilder {
     /// Share placement, resource pools and environment quotas across Agents.
     pub fn scheduler(mut self, scheduler: Arc<GlobalScheduler>) -> Self {
         self.scheduler = Some(scheduler);
+        self
+    }
+
+    /// Bound active Runs for this Agent. New and resumed Runs, including child
+    /// Runs on the same engine, fail immediately with `RunError::Overloaded`
+    /// when the limit is reached. By default admission is unlimited.
+    pub fn run_admission_limit(mut self, limit: usize) -> Self {
+        self.run_admission_limit = Some(limit);
         self
     }
 
@@ -509,6 +519,9 @@ Maintain a short plan with `update_plan` and keep it current."
             .with_scheduler_limits(self.scheduler_limits)
             .with_pooled_execution(self.pooled_execution)
             .with_agent_profile(agent_profile);
+        if let Some(limit) = self.run_admission_limit {
+            engine = engine.with_run_admission_limit(limit);
+        }
         if let Some(scheduler) = self.scheduler {
             engine = engine.with_scheduler(scheduler);
         }

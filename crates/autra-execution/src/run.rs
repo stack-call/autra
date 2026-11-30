@@ -21,6 +21,8 @@ pub enum RunError {
     Model(#[from] ModelError),
     #[error("run failed: {0}")]
     Failed(String),
+    #[error("run admission limit reached (capacity: {capacity})")]
+    Overloaded { capacity: usize },
     #[error("protocol error: {0}")]
     Protocol(String),
     #[error("journal error: {0}")]

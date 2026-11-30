@@ -66,3 +66,22 @@ durable budget reservation protocol from this change.
 The repeated matrix completed on Windows after retrying three disk-full
 attempts. All 10,000-Run pooled SQLite repeats completed. One 5,000-Run mixed
 repeat reported a SQLite lock error.
+
+## Local Run admission
+
+`AgentBuilder::run_admission_limit` (or `LocalEngine::with_run_admission_limit`)
+optionally bounds the number of active Run-driving futures for one engine and
+its clones. The default remains unlimited; zero rejects all Runs. New Runs,
+resumes and child Runs using that engine share the limit. On saturation they
+return `RunError::Overloaded` immediately, before acquiring a Run lease or
+creating state. This avoids a parent waiting indefinitely for a child permit;
+applications should size capacity for their child fan-out and retry or reject
+work when overloaded. Background recovery counts overloaded resumes as skipped
+and can retry them on a later scan.
+
+A permit is released when the driving future completes, fails, or is dropped.
+Detached Effect executors can outlive that future, so this is Run admission,
+not a limit on all in-flight Effects. The limit is local to an engine and does
+not provide a cross-process or cross-Agent quota. Configure the limit before
+cloning the engine or starting Runs. Durable parking and a shared worker pool
+remain future work.
