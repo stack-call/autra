@@ -495,7 +495,10 @@ fn competing_journals_claim_each_effect_once() {
             })
         })
         .collect();
-    let claimed: Vec<_> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+    let claimed: Vec<_> = threads
+        .into_iter()
+        .flat_map(|t| t.join().unwrap())
+        .collect();
     let unique: HashSet<_> = claimed.iter().cloned().collect();
     assert_eq!(claimed.len(), expected.len());
     assert_eq!(unique, expected);
