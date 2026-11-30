@@ -19,13 +19,23 @@ impl RunAdmission {
     }
 
     pub(super) fn try_acquire(self: &Arc<Self>) -> Result<RunPermit, RunError> {
-        self.active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-                (active < self.limit).then(|| active + 1)
-            })
-            .map_err(|_| RunError::Overloaded {
-                capacity: self.limit,
-            })?;
+        let mut active = self.active.load(Ordering::Acquire);
+        loop {
+            if active >= self.limit {
+                return Err(RunError::Overloaded {
+                    capacity: self.limit,
+                });
+            }
+            match self.active.compare_exchange_weak(
+                active,
+                active + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(current) => active = current,
+            }
+        }
         Ok(RunPermit { gate: self.clone() })
     }
 }
